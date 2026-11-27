@@ -1,0 +1,57 @@
+name: Build Zygisk NBT Menu
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v3
+    
+    - name: Download Dependencies (Dobby, ImGui)
+      run: |
+        git clone https://github.com/jmpews/Dobby.git
+        git clone https://github.com/ocornut/imgui.git
+        # 获取 Zygisk 依赖头文件
+        git clone https://github.com/Dr-TSNG/Zygisk-ImGui-Menu-Template.git zygisk_template
+        
+    - name: Setup Android NDK
+      uses: nttld/setup-ndk@v1
+      with:
+        ndk-version: r25c
+        
+    - name: Build Native Library
+      run: |
+        mkdir -p jni
+        cp zygisk_template/zygisk.hpp jni/
+        cp -r Dobby jni/
+        cp -r imgui jni/
+        # 这里假设你的 main.cpp 稍后会上传，CI 会自动寻找它
+        cd jni
+        cat > CMakeLists.txt << 'EOF'
+        cmake_minimum_required(VERSION 3.18)
+        project(nbtmenu)
+        add_library(nbtmenu SHARED main.cpp module.cpp Dobby/Builtin-Branch-Platforms/arm64-v8a/Utility/Android/dobby.c)
+        target_include_directories(nbtmenu PRIVATE . Dobby/include imgui imgui/backends)
+        target_link_libraries(nbtmenu log android GLESv3 EGL)
+        EOF
+        cd ..
+        # 调用 NDK 编译
+        cmake -B build -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 jni/
+        cmake --build build
+        
+    - name: Package Magisk Module
+      run: |
+        mkdir -p module/zygisk
+        cp build/libnbtmenu.so module/zygisk/arm64-v8a.so
+        echo "id=nbtmenu" > module/module.prop
+        echo "name=NBT Menu" >> module/module.prop
+        echo "version=v1.0" >> module/module.prop
+        echo "versionCode=1" >> module/module.prop
+        echo "author=Me" >> module/module.prop
+        echo "description=NBT Test Menu" >> module/module.prop
+        cd module && zip -r ../NBTMenu.zip ./*
+        
+    - name: Upload Module
+      uses: actions/upload-artifact@v3
+      with:
+        name: NBT-Menu-Module
+        path: NBTMenu.zip
